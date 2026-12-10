@@ -23,7 +23,7 @@ interface WhamUsageResponse {
   };
   additional_rate_limits?: WhamRateLimitWindow[] | null;
   credits?: {
-    balance?: number | null;
+    balance?: number | string | null;
   } | null;
 }
 
@@ -106,8 +106,7 @@ export class CodexProvider implements ProviderInterface {
       snap.extra.push(toRateWindow(extra));
     }
 
-    const bal = data.credits?.balance;
-    if (bal !== null && bal !== undefined) snap.balanceUsd = bal;
+    snap.balanceUsd = parseCreditBalance(data.credits?.balance);
 
     return snap;
   }
@@ -222,8 +221,7 @@ export class CodexProvider implements ProviderInterface {
         else snap.extra.push(rw);
       }
 
-      const credits = result.credits;
-      if (credits?.balance !== undefined) snap.balanceUsd = credits.balance;
+      snap.balanceUsd = parseCreditBalance(result.credits?.balance);
 
       return snap;
     } catch {
@@ -252,6 +250,11 @@ export class CodexProvider implements ProviderInterface {
     }
     return null;
   }
+}
+
+function parseCreditBalance(value: unknown): number | undefined {
+  if (typeof value === 'string' && value.trim() !== '') value = Number(value);
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
 function windowLabel(seconds?: number): string {

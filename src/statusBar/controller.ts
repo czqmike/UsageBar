@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { UsageStore } from '../store/usageStore';
 import { ProviderRegistry } from '../providers/registry';
-import { renderStatusBarText, renderTooltip, getBackgroundColor } from './renderer';
+import { renderStatusBarText, renderTooltip, getBackgroundColor, statusBarLabel } from './renderer';
 
 const PROVIDER_PRIORITIES: Record<string, number> = {
   antigravity: 105,
@@ -35,8 +35,9 @@ export class StatusBarController implements vscode.Disposable {
       );
       const icon = PROVIDER_ICONS[provider.id] ?? 'symbol-misc';
       item.command = { command: 'usagebar.showDetail', title: 'Show detail', arguments: [provider.id] };
-      item.name = `UsageBar — ${provider.displayName}`;
-      item.text = `$(sync~spin) $(${icon}) ${provider.displayName}`;
+      const name = statusBarLabel(provider.id, provider.displayName);
+      item.name = `UsageBar — ${name}`;
+      item.text = `$(sync~spin) $(${icon}) ${name}`;
       this.items.set(provider.id, item);
     }
 
@@ -76,7 +77,8 @@ export class StatusBarController implements vscode.Disposable {
       const icon = PROVIDER_ICONS[providerId] ?? 'symbol-misc';
       const cfg  = vscode.workspace.getConfiguration('usagebar');
       const showLabel = cfg.get<boolean>('display.showProviderLabel', true);
-      const label = showLabel ? ` ${this.registry.getById(providerId)?.displayName ?? providerId}` : '';
+      const name = statusBarLabel(providerId, this.registry.getById(providerId)?.displayName ?? providerId);
+      const label = showLabel ? ` ${name}` : '';
 
       if (!snapshot && error) {
         item.text = `$(error) $(${icon})${label}`;

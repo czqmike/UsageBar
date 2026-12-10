@@ -24,7 +24,7 @@ UsageBar is a VS Code extension that displays real-time usage metrics — quota 
 | **OpenAI Codex CLI** | Monthly quota % | OAuth (`~/.codex/auth.json`) or CLI |
 | **Mistral** | Vibe plan quota % or monthly billing spend | Browser session cookie (auto-imported or manual) |
 | **DeepSeek** | API credit balance | API key (`DEEPSEEK_API_KEY` env or VS Code secret) |
-| **Antigravity** (Google Cloud Code) | Gemini + Claude/GPT quota %, reset times | Local language server, or OAuth via `antigravity-usage` |
+| **Antigravity** (Google Cloud Code) | Gemini + Claude/GPT quota %, reset times | Antigravity CLI, local language server, or OAuth |
 
 ---
 
@@ -83,7 +83,9 @@ Set `DEEPSEEK_API_KEY` in your environment, or run **UsageBar: Set DeepSeek API 
 
 ### Antigravity
 
-**Recommended setup:** install [antigravity-usage](https://www.npmjs.com/package/antigravity-usage) and run `antigravity-usage login` once. UsageBar reads its stored credentials and auto-refreshes tokens on every cycle — no manual token management needed.
+Sign in to Antigravity CLI 1.5.22 or later to see weekly and five-hour quotas for Gemini and Claude/GPT. On Windows, the default `auto` source uses the installed CLI. Set `usagebar.providers.antigravity.source` to `"cli"` to select the CLI explicitly.
+
+**OAuth setup.** install [antigravity-usage](https://www.npmjs.com/package/antigravity-usage) and run `antigravity-usage login` once. UsageBar reads its stored credentials and auto-refreshes tokens on every cycle — no manual token management needed.
 
 ```bash
 npm install -g antigravity-usage
@@ -98,7 +100,7 @@ If the Antigravity IDE extension language server is running (detected via `ps`),
 - If a model has a different remaining fraction than the rest of its group, it is shown individually (e.g. **Gemini 3.5 Flash**) with the rest shown as **Gemini (others)**.
 - Claude and GPT models share a single pool and are always merged as **Claude|GPT**.
 
-Use `usagebar.providers.antigravity.group` to choose which group appears as the primary status bar metric (`"gemini"` or `"claude"`).
+Set `usagebar.providers.antigravity.group` to `"gemini"` or `"claude"`. With the CLI source, the Agy status bar item shows the selected group’s weekly quota. Hover over the item to see both quota windows for both groups.
 
 ---
 

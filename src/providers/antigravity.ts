@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as child_process from 'child_process';
+import { promisify } from 'node:util';
 import * as vscode from 'vscode';
 import { ProviderInterface, UsageSnapshot, RateWindow, emptySnapshot } from './base';
 import { httpGetJson } from '../util/http';
@@ -11,6 +12,10 @@ const PROVIDER_ID = 'antigravity';
 const CLOUDCODE_BASE = 'https://cloudcode-pa.googleapis.com';
 const CLOUDCODE_METADATA = { ideType: 'ANTIGRAVITY', platform: 'PLATFORM_UNSPECIFIED', pluginType: 'GEMINI' };
 const EXPIRY_BUFFER_MS = 5 * 60 * 1000;
+const execFile = promisify(child_process.execFile);
+
+type AntigravitySource = 'auto' | 'cli' | 'oauth';
+type ModelGroup = 'gemini' | 'claude';
 
 // --- antigravity-usage token storage types ---
 
@@ -78,7 +83,9 @@ export class AntigravityProvider implements ProviderInterface {
   async isAvailable(): Promise<boolean> {
     const source = vscode.workspace
       .getConfiguration('usagebar')
-      .get<string>('providers.antigravity.source', 'auto');
+      .get<AntigravitySource>('providers.antigravity.source', 'auto');
+    const agy = findAgyBinary(source);
+    if (source === 'cli' || agy) return agy !== undefined;
     if (source === 'oauth') {
       return (await this.loadTokens()) !== null;
     }
@@ -90,7 +97,12 @@ export class AntigravityProvider implements ProviderInterface {
   async fetch(): Promise<UsageSnapshot> {
     const source = vscode.workspace
       .getConfiguration('usagebar')
-      .get<string>('providers.antigravity.source', 'auto');
+      .get<AntigravitySource>('providers.antigravity.source', 'auto');
+    const agy = findAgyBinary(source);
+    if (agy) return this.fetchCli(agy);
+    if (source === 'cli') {
+      throw new Error('Antigravity: agy was not found. Install Antigravity CLI 1.5.22 or later.');
+    }
 
     if (source !== 'oauth') {
       const appResult = await this.tryAppProbe();
@@ -103,6 +115,33 @@ export class AntigravityProvider implements ProviderInterface {
     throw new Error(
       'Antigravity: no data source. Run `antigravity-usage login` or start the Antigravity IDE extension.',
     );
+  }
+
+  private async fetchCli(binary: string): Promise<UsageSnapshot> {
+    let stdout: string;
+    try {
+      ({ stdout } = await execFile(binary, ['usage', '--json'], {
+        windowsHide: true,
+        timeout: 18_000,
+        env: { ...process.env, AGY_CLI_DISABLE_AUTO_UPDATE: 'true' },
+      }));
+    } catch (error) {
+      if (isRecord(error) && error.killed === true) {
+        throw new Error('Antigravity: agy usage timed out.');
+      }
+      throw new Error('Antigravity: agy usage failed. Run agy usage in a terminal for details.');
+    }
+
+    let payload: unknown;
+    try {
+      payload = JSON.parse(stdout);
+    } catch {
+      throw new Error('Antigravity: agy returned invalid quota JSON.');
+    }
+    const preferred = vscode.workspace
+      .getConfiguration('usagebar')
+      .get<ModelGroup>('providers.antigravity.group', 'gemini');
+    return parseCliQuota(payload, preferred);
   }
 
   /** Force-refresh stored tokens on demand (for the detail panel action). */
@@ -299,6 +338,17 @@ export class AntigravityProvider implements ProviderInterface {
    * It owns the OAuth credentials; we just ask it to refresh and re-read the file.
    */
   private aguRefresh(email?: string): void {
+    if (process.platform === 'win32') {
+      const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+      const programFiles = process.env.ProgramFiles || 'C:\\Program Files';
+      const entry = path.join(appData, 'npm', 'node_modules', 'antigravity-usage', 'dist', 'index.js');
+      const node = path.join(programFiles, 'nodejs', 'node.exe');
+      if (!fs.existsSync(entry) || !fs.existsSync(node))
+        throw new Error('Antigravity OAuth refresh needs Node.js and the per-user npm installation of antigravity-usage.');
+      const args = email ? ['accounts', 'refresh', email] : ['accounts', 'refresh'];
+      child_process.execFileSync(node, [entry, ...args], { timeout: 15_000, stdio: 'ignore', windowsHide: true });
+      return;
+    }
     const bin = this.findAguBinary();
     if (!bin) throw new Error('antigravity-usage not found. Run: npm install -g antigravity-usage');
     const args = ['accounts', 'refresh'];
@@ -423,6 +473,74 @@ export class AntigravityProvider implements ProviderInterface {
 
     return snap;
   }
+}
+
+function findAgyBinary(source: AntigravitySource): string | undefined {
+  const windows = process.platform === 'win32';
+  if (source !== 'cli' && !(source === 'auto' && windows)) return undefined;
+
+  const directories = (process.env.PATH ?? '').split(path.delimiter).map(dir => dir.replace(/^"|"$/g, ''));
+  if (windows) {
+    const local = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+    directories.unshift(path.join(local, 'agy', 'bin'));
+  }
+  const filename = windows ? 'agy.exe' : 'agy';
+  for (const directory of directories.filter(dir => path.isAbsolute(dir))) {
+    const candidate = path.join(directory, filename);
+    try {
+      if (fs.statSync(candidate, { throwIfNoEntry: false })?.isFile()) return candidate;
+    } catch {
+      continue;
+    }
+  }
+  return undefined;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function parseCliQuota(payload: unknown, preferred: ModelGroup): UsageSnapshot {
+  const command = isRecord(payload) && payload.status === 'SUCCESS' ? payload.command : undefined;
+  const data = isRecord(command) && command.name === 'usage' ? command.data : undefined;
+  if (!isRecord(data) || !Array.isArray(data.groups)) {
+    throw new Error('Antigravity: agy did not return quota data. Run agy usage in a terminal for details.');
+  }
+
+  const windowsByGroup = new Map<ModelGroup, (RateWindow & { usedPercent: number; period: 'weekly' | '5h' })[]>();
+  for (const group of data.groups) {
+    if (!isRecord(group) || typeof group.name !== 'string' || !Array.isArray(group.buckets)) continue;
+    const key = /gemini/i.test(group.name) ? 'gemini' : /claude|gpt/i.test(group.name) ? 'claude' : undefined;
+    if (!key) continue;
+    const label = key === 'gemini' ? 'Gemini' : 'Claude|GPT';
+    const windows = windowsByGroup.get(key) ?? [];
+    for (const bucket of group.buckets) {
+      if (!isRecord(bucket)) continue;
+      const { window, remaining_fraction: remaining, reset_time: resetTime } = bucket;
+      if (window !== 'weekly' && window !== '5h') continue;
+      if (typeof remaining !== 'number' || !Number.isFinite(remaining) || remaining < 0 || remaining > 1) continue;
+      const reset = typeof resetTime === 'string' ? Date.parse(resetTime) : NaN;
+      windows.push({
+        period: window,
+        label: label + (window === 'weekly' ? ' · Weekly' : ' · 5 hours'),
+        usedPercent: (1 - remaining) * 100,
+        resetAt: reset > 0 ? new Date(reset).toISOString() : undefined,
+      });
+    }
+    if (windows.length) windowsByGroup.set(key, windows);
+  }
+
+  const selected = windowsByGroup.get(preferred) ?? windowsByGroup.values().next().value;
+  if (!selected) throw new Error('Antigravity: agy did not return usable quota windows.');
+  const [primary, secondary, ...extra] = selected.sort((a, b) => b.usedPercent - a.usedPercent);
+
+  return {
+    ...emptySnapshot(PROVIDER_ID, 'agy CLI'),
+    statusBarWindow: selected.find(window => window.period === 'weekly') ?? null,
+    primary,
+    secondary,
+    extra: [...extra, ...[...windowsByGroup.values()].filter(windows => windows !== selected).flat()],
+  };
 }
 
 // --- Helpers ---

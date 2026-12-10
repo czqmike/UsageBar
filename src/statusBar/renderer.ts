@@ -1,12 +1,19 @@
 import * as vscode from 'vscode';
 import { UsageSnapshot, RateWindow } from '../providers/base';
 
+export function statusBarLabel(providerId: string, defaultLabel = capitalize(providerId)): string {
+  return providerId === 'antigravity' ? 'Agy' : defaultLabel;
+}
+
 export function renderStatusBarText(snapshot: UsageSnapshot): string {
   const cfg = vscode.workspace.getConfiguration('usagebar');
   const showLabel = cfg.get<boolean>('display.showProviderLabel', true);
   const style = cfg.get<string>('display.progressBarStyle', 'blocks');
 
-  const label = showLabel ? `${capitalize(snapshot.providerId)} ` : '';
+  const label = showLabel ? `${statusBarLabel(snapshot.providerId)} ` : '';
+  if (snapshot.statusBarWindow !== undefined) {
+    return `${label}${snapshot.statusBarWindow ? renderWindow(snapshot.statusBarWindow, style) : '—'}`;
+  }
 
   // No rate window — show balance
   if (!snapshot.primary && snapshot.balanceUsd !== undefined) {
@@ -57,7 +64,8 @@ export function renderTooltip(snapshot: UsageSnapshot, error: Error | undefined)
 }
 
 export function getBackgroundColor(snapshot: UsageSnapshot): vscode.ThemeColor | undefined {
-  const pct = snapshot.primary?.usedPercent;
+  const window = snapshot.statusBarWindow === undefined ? snapshot.primary : snapshot.statusBarWindow;
+  const pct = window?.usedPercent;
   if (pct === undefined) return undefined;
   if (pct >= 100) return new vscode.ThemeColor('statusBarItem.errorBackground');
   if (pct >= 90)  return new vscode.ThemeColor('statusBarItem.warningBackground');

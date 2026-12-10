@@ -65,7 +65,8 @@ Usage endpoints:
 
 | Strategy | How |
 |----------|-----|
-| **antigravity-usage OAuth (primary)** | Reads tokens from `antigravity-usage` CLI file storage: `~/.config/antigravity-usage/accounts/{email}/tokens.json` (or legacy `tokens.json`). Auto-refreshes by delegating to `antigravity-usage refresh`. |
+| **Antigravity CLI** | Runs `agy usage --json` with CLI 1.5.22 or later. Windows `auto` prefers the CLI when installed. The `cli` source uses the CLI directly. |
+| **antigravity-usage OAuth** | Reads tokens from `antigravity-usage` CLI file storage: `~/.config/antigravity-usage/accounts/{email}/tokens.json` (or legacy `tokens.json`). Auto-refreshes by delegating to `antigravity-usage refresh`. |
 | **Manual OAuth token (fallback)** | VS Code secret store (`antigravity.googleOAuthToken`). No auto-refresh. |
 | **Local language server (probe)** | Queries `https://localhost:{port}/exa.language_server_pb.LanguageServerService/GetQuotaSummary` — port discovered from running Antigravity process args. Used as a secondary signal. |
 

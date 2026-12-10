@@ -11,7 +11,9 @@ export interface RateWindow {
 /** Snapshot of usage data returned by a provider fetch. */
 export interface UsageSnapshot {
   providerId: string;
-  /** Primary window shown in status bar (e.g. session for Claude). */
+  /** Single status bar window. Null hides the quota when the requested window is unavailable. */
+  statusBarWindow?: RateWindow | null;
+  /** Primary window shown in status bar by default (e.g. session for Claude). */
   primary: RateWindow | undefined;
   /** Secondary window (e.g. weekly for Claude when session is primary). */
   secondary: RateWindow | undefined;
